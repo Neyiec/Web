@@ -106,7 +106,7 @@ onUnmounted(() => {
 
 <template>
   <main class="shell page">
-    <RouterLink to="/">返回集市</RouterLink>
+    <RouterLink :to="{ path: '/', query: route.query }">返回集市</RouterLink>
     <p v-if="error" class="notice error" role="alert">{{ error }}</p>
     <p v-if="!item && !error" role="status">正在加载商品…</p>
     <article v-if="item" class="panel product-detail">
