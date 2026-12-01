@@ -26,7 +26,7 @@ public class SecurityConfig {
                         new HttpStatusEntryPoint(HttpStatus.UNAUTHORIZED)))
                 .authorizeHttpRequests(auth -> auth
                         .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
-                        .requestMatchers(HttpMethod.GET, "/api/health", "/api/items", "/api/items/{id}",
+                        .requestMatchers(HttpMethod.GET, "/api/health", "/api/items", "/api/items/search", "/api/items/{id}",
                                 "/api/items/{id}/image", "/api/items/{id}/quote").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/auth/csrf").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/auth/register", "/api/auth/login").permitAll()

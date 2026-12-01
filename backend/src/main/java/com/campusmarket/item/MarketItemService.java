@@ -11,7 +11,7 @@ import org.springframework.web.server.ResponseStatusException;
 @Service
 public class MarketItemService {
     private static final Set<String> EDITABLE = Set.of("DRAFT", "REJECTED", "OFF_SHELF", "UNSOLD", "ON_SALE");
-    private static final Set<String> CATEGORIES = Set.of("BOOKS", "DORM", "ELECTRONICS", "SPORTS", "OTHER");
+    static final Set<String> CATEGORIES = Set.of("BOOKS", "DORM", "ELECTRONICS", "SPORTS", "OTHER");
     private static final Set<String> CONDITIONS = Set.of("NEW", "LIKE_NEW", "GOOD", "FAIR");
     private static final BigDecimal MAX_PRICE = new BigDecimal("99999999.99");
 

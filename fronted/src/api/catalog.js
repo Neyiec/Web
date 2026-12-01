@@ -1,6 +1,6 @@
 import { request } from './request'
 
-export function getCatalog(keyword = '', category = '') {
-  const params = new URLSearchParams({ keyword, category })
-  return request('/api/items?' + params)
+export function getCatalog(filters) {
+  const params = new URLSearchParams(Object.entries(filters).filter(([, value]) => value !== ''))
+  return request('/api/items/search?' + params)
 }
