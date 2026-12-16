@@ -18,6 +18,7 @@ import org.springframework.data.redis.core.script.RedisScript;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
 import org.springframework.security.oauth2.jwt.JwsHeader;
+import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.jwt.JwtClaimsSet;
 import org.springframework.security.oauth2.jwt.JwtClaimValidator;
 import org.springframework.security.oauth2.jwt.JwtEncoderParameters;
@@ -74,10 +75,23 @@ public class LoginSessions {
         }
         String sessionId = UUID.randomUUID().toString();
         Instant issuedAt = Instant.now();
-        var claims = JwtClaimsSet.builder().issuer(ISSUER).subject(Long.toString(accountId)).id(sessionId)
+        JwtClaimsSet claims = JwtClaimsSet.builder().issuer(ISSUER).subject(Long.toString(accountId)).id(sessionId)
                 .audience(List.of(AUDIENCE)).issuedAt(issuedAt).expiresAt(issuedAt.plus(LIFETIME)).build();
         String token = encoder.encode(JwtEncoderParameters.from(JwsHeader.with(MacAlgorithm.HS256).build(), claims))
                 .getTokenValue();
+        /*
+         * 【说明-15 · 设计取舍，不是 bug】这一行 set() 直接覆盖 Redis 里的 sessionId，
+         * 等于"后登录的踢掉先登录的"——同一账号全平台只能有一个会话。
+         *
+         * 单机课程设计这样完全够用，而且好演示（"换台设备登录，另一台就掉线了"）。
+         * 但如果想改成支持多端同时在线，这是一道很典型的练习：
+         *   value 从 String 换成 Set：SADD campus-market:session:{id} {sessionId} + EXPIRE；
+         *   isCurrent 从 equals 换成 SISMEMBER；
+         *   revoke 从 DEL 换成 SREM（注意别再需要那段 Lua）；
+         *   但会话过期就不好靠 EXPIRE 兜底了 —— 得自己记录每个 sessionId 的过期时间，
+         *   或者用 sorted set（score 存过期时间戳），定期 ZREMRANGEBYSCORE 清理。
+         * 难点在"集合级 TTL 无法按元素过期"，能自己想到这一层，说明你真的理解了 Redis 的数据结构。
+         */
         redis.opsForValue().set(key(accountId), sessionId, LIFETIME);
         return token;
     }
@@ -87,13 +101,28 @@ public class LoginSessions {
             return null;
         }
         try {
-            var jwt = decoder.decode(token);
+            Jwt jwt = decoder.decode(token);
             long id = Long.parseLong(jwt.getSubject());
-            String nickname = accounts.activeNickname(id);
-            if (nickname == null || jwt.getId() == null || jwt.getExpiresAt() == null) {
+            /*
+             * 【优化-16 · 已落地】三次外部访问降到两次。
+             *
+             * 原来：activeNickname（MySQL）+ roles（MySQL）+ isCurrent（Redis）。
+             * 现在：activeProfile（一条 JOIN + GROUP_CONCAT）+ isCurrent（Redis）。
+             * 顺带解决了另一个隐患 —— "昵称查到了但角色查询失败"这种中间态不存在了，
+             * 要么拿到完整资料，要么认为认证失败。
+             *
+             * 剩下那次 Redis 不能省：它承载的是"这个 sessionId 是否仍然有效"，
+             * 也就是单会话策略下的踢人能力，不是缓存能替代的。
+             *
+             * 想再快一步（方向 3）：给 MarketPrincipal 加 5 秒本地缓存（Caffeine），
+             * 代价是改角色/踢人最多延迟 5 秒，必须在代码里写清楚这个取舍。现在没必要。
+             */
+            AccountIdentityMapper.Profile profile = accounts.activeProfile(id);
+            if (profile == null || jwt.getId() == null || jwt.getExpiresAt() == null) {
                 return null;
             }
-            var identity = new MarketPrincipal(id, nickname, accounts.roles(id), jwt.getId(), jwt.getExpiresAt());
+            MarketPrincipal identity = new MarketPrincipal(id, profile.getNickname(), profile.roleList(),
+                    jwt.getId(), jwt.getExpiresAt());
             return isCurrent(identity) ? identity : null;
         } catch (JwtException | IllegalArgumentException ex) {
             return null;
@@ -101,17 +130,20 @@ public class LoginSessions {
     }
 
     public boolean isCurrent(MarketPrincipal identity) {
-        return Instant.now().isBefore(identity.expiresAt())
-                && identity.sessionId().equals(redis.opsForValue().get(key(identity.id())));
+        return Instant.now().isBefore(identity.getExpiresAt())
+                && identity.getSessionId().equals(redis.opsForValue().get(key(identity.getId())));
     }
 
     public boolean mayReceive(MarketPrincipal identity) {
-        return isCurrent(identity) && accounts.activeNickname(identity.id()) != null
-                && accounts.roles(identity.id()).contains("STUDENT");
+        if (!isCurrent(identity)) {
+            return false;
+        }
+        AccountIdentityMapper.Profile profile = accounts.activeProfile(identity.getId());
+        return profile != null && profile.roleList().contains("STUDENT");
     }
 
     public void revoke(MarketPrincipal identity) {
-        redis.execute(DELETE_IF_CURRENT, List.of(key(identity.id())), identity.sessionId());
+        redis.execute(DELETE_IF_CURRENT, List.of(key(identity.getId())), identity.getSessionId());
     }
 
     private String key(long accountId) {

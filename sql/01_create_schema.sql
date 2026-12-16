@@ -63,6 +63,8 @@ CREATE TABLE IF NOT EXISTS items (
     KEY ix_items_seller (seller_id, status, updated_at, id),
     CONSTRAINT fk_items_seller FOREIGN KEY (seller_id) REFERENCES users (id),
     CONSTRAINT ck_items_category CHECK (category IN ('BOOKS', 'DORM', 'ELECTRONICS', 'SPORTS', 'OTHER')),
+    -- 校区白名单：改列表要三处同步（MarketItemService.CAMPUSES / fronted/src/market.js / 本行）
+    CONSTRAINT ck_items_campus CHECK (campus IN ('东校区', '西校区', '南校区', '北校区')),
     CONSTRAINT ck_items_images CHECK (image_keys IS NULL OR JSON_TYPE(image_keys) = 'ARRAY'),
     CONSTRAINT ck_items_condition CHECK (condition_code IN ('NEW', 'LIKE_NEW', 'GOOD', 'FAIR')),
     CONSTRAINT ck_items_status CHECK (
@@ -204,3 +206,17 @@ CREATE TABLE IF NOT EXISTS reservations (
         status <> 'COMPLETED' OR (buyer_confirmed_at IS NOT NULL AND seller_confirmed_at IS NOT NULL)
     )
 ) ENGINE = InnoDB;
+
+-- =====================================================================
+-- 附：已存在的库怎么补上 ck_items_campus（从零建库可整段跳过）
+-- =====================================================================
+-- 上面的 CREATE TABLE IF NOT EXISTS 只在建表时生效，对已经存在的 items 表
+-- 不会再追加新约束。老库要手工执行下面这段，顺序不能颠倒：先清洗脏数据再 ALTER，
+-- 否则 MySQL 8 会校验存量行，遇到 '东校' '东区' 这类自由文本直接失败。
+--
+-- UPDATE items SET campus = '东校区' WHERE campus IN ('东校', '东区', '东');
+-- UPDATE items SET campus = '西校区' WHERE campus IN ('西校', '西区', '西');
+-- SELECT campus, COUNT(*) FROM items GROUP BY campus;
+--
+-- ALTER TABLE items
+--     ADD CONSTRAINT ck_items_campus CHECK (campus IN ('东校区', '西校区', '南校区', '北校区'));

@@ -3,17 +3,29 @@ import { onMounted, ref } from 'vue'
 import { post, request } from '../api/request'
 import { categories, conditions, price } from '../market'
 
+const PAGE_SIZE = 20
 const pending = ref([])
+const page = ref(1)
+const hasMore = ref(false)
 const reasons = ref({})
 const error = ref('')
 const busy = ref(false)
 
-async function run(action) {
+async function load(reset = true) {
+  const target = reset ? 1 : page.value + 1
+  const result = await request('/api/admin/reviews?page=' + target + '&pageSize=' + PAGE_SIZE)
+  pending.value = reset ? result : [...pending.value, ...result]
+  page.value = target
+  hasMore.value = result.length === PAGE_SIZE
+}
+
+async function run(action, reload = true) {
   busy.value = true
   error.value = ''
   try {
     await action()
-    pending.value = await request('/api/admin/reviews')
+    // "加载更多"自己会追加下一页，不能再 reset 回第 1 页。
+    if (reload) await load()
   } catch (failure) {
     error.value = failure.message
   } finally {
@@ -49,5 +61,6 @@ onMounted(() => run(async () => {}))
         </div>
       </li>
     </ul>
+    <p v-if="hasMore"><button type="button" :disabled="busy" @click="run(() => load(false), false)">加载更多</button></p>
   </main>
 </template>

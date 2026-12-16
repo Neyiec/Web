@@ -43,24 +43,24 @@ public class AuctionSettlementKafka {
     @TransactionalEventListener
     public void publish(AuctionSettledEvent event) {
         try {
-            kafka.send(topic, Long.toString(event.auctionId()), event).whenComplete((result, failure) -> {
+            kafka.send(topic, Long.toString(event.getAuctionId()), event).whenComplete((result, failure) -> {
                 if (failure != null) {
-                    log.warn("Could not publish settlement event for auction {}", event.auctionId(), failure);
+                    log.warn("Could not publish settlement event for auction {}", event.getAuctionId(), failure);
                 }
             });
         } catch (RuntimeException failure) {
-            log.warn("Could not publish settlement event for auction {}", event.auctionId(), failure);
+            log.warn("Could not publish settlement event for auction {}", event.getAuctionId(), failure);
         }
     }
 
     @KafkaListener(topics = "${app.kafka.auction-settled-topic}")
     public void receive(AuctionSettledEvent event) {
         log.info("Received auction settlement: auctionId={}, itemId={}, reservationId={}, outcome={}",
-                event.auctionId(), event.itemId(), event.reservationId(), event.outcome());
-        var recipients = auctions.recipients(event.auctionId());
+                event.getAuctionId(), event.getItemId(), event.getReservationId(), event.getOutcome());
+        AuctionSettlementMapper.Recipients recipients = auctions.recipients(event.getAuctionId());
         if (recipients != null) {
-            socket.auctionSettled(recipients.sellerId(), recipients.buyerId(), event.auctionId(),
-                    event.reservationId(), event.outcome().name());
+            socket.auctionSettled(recipients.getSellerId(), recipients.getBuyerId(), event.getAuctionId(),
+                    event.getReservationId(), event.getOutcome().name());
         }
     }
 }

@@ -8,6 +8,13 @@ export const categories = {
 
 export const conditions = { NEW: '全新', LIKE_NEW: '近新', GOOD: '良好', FAIR: '有使用痕迹' }
 
+/*
+ * 校区枚举（需求-05）。必须和后端 MarketItemService.CAMPUSES 一致 ——
+ * 两边不一致时表现是"下拉能选但保存 400"，所以改这里时记得同步后端。
+ * 之所以不改成接口下发：校区是业务常量，不是数据，多地部署也不会不同。
+ */
+export const campuses = ['东校区', '西校区', '南校区', '北校区']
+
 export const statuses = {
   DRAFT: '草稿', PENDING_REVIEW: '待审核', REJECTED: '驳回', ON_SALE: '在售',
   AUCTIONING: '竞拍中', RESERVED: '已预约', SOLD: '已售', OFF_SHELF: '已下架',

@@ -4,90 +4,76 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
-import org.springframework.context.ApplicationEventPublisher;
-import org.springframework.http.HttpStatus;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
-import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
-import org.springframework.web.server.ResponseStatusException;
 
-import com.campusmarket.item.MarketItemService;
+import com.campusmarket.common.Result;
 import com.campusmarket.security.MarketPrincipal;
+import lombok.Data;
 
+/**
+ * 会话与消息接口。
+ *
+ * 【优化-17 · 已落地】Controller 只做三件事：绑定参数、调 Service、包 {@link Result}。
+ * 加锁、幂等、发事件全在 {@link ChatService} 里。
+ */
 @RestController
 @RequestMapping("/api/conversations")
 public class ChatController {
-    private final ChatMapper chat;
-    private final MarketItemService items;
-    private final ApplicationEventPublisher events;
+    private final ChatService service;
 
-    public ChatController(ChatMapper chat, MarketItemService items, ApplicationEventPublisher events) {
-        this.chat = chat;
-        this.items = items;
-        this.events = events;
+    public ChatController(ChatService service) {
+        this.service = service;
     }
 
     @GetMapping
-    public List<ChatMapper.Conversation> list(@AuthenticationPrincipal MarketPrincipal account) {
-        return chat.list(account.id());
+    public Result<List<ChatMapper.Conversation>> list(@AuthenticationPrincipal MarketPrincipal account) {
+        return Result.ok(service.list(account.getId()));
     }
 
     @PostMapping
-    @Transactional
-    public Map<String,Long> open(@AuthenticationPrincipal MarketPrincipal account, @RequestBody OpenInput input) {
-        var item = items.publicItem(input.itemId());
-        MarketItemService.requireState(item.sellerId() != account.id(), "不能联系自己。");
-        chat.open(item.id(), account.id());
-        return Map.of("id", chat.findId(item.id(), account.id()));
+    public Result<Map<String, Long>> open(@AuthenticationPrincipal MarketPrincipal account,
+                                          @RequestBody OpenInput input) {
+        return Result.ok(Map.of("id", service.open(account.getId(), input.getItemId())));
     }
 
     @GetMapping("/{id}/messages")
-    public List<ChatMapper.Message> messages(@AuthenticationPrincipal MarketPrincipal account,
-                                             @PathVariable long id, @RequestParam(required = false) Long before,
-                                             @RequestParam(required = false) Long after) {
-        membership(account.id(), id);
-        if (after != null) {
-            return chat.messagesAfter(id, after);
-        }
-        return chat.messages(id, before == null ? Long.MAX_VALUE : before);
+    public Result<List<ChatMapper.Message>> messages(@AuthenticationPrincipal MarketPrincipal account,
+                                                     @PathVariable long id,
+                                                     @RequestParam(required = false) Long before,
+                                                     @RequestParam(required = false) Long after) {
+        return Result.ok(service.messages(account.getId(), id, before, after));
     }
 
     @PostMapping("/{id}/messages")
-    @Transactional
-    public ChatMapper.Message send(@AuthenticationPrincipal MarketPrincipal account,
-                                   @PathVariable long id, @RequestBody SendInput input) {
-        var conversation = membership(account.id(), id);
-        MarketItemService.requireText(input.body(), 2000, "请输入 1 至 2000 字的消息。");
-        if (input.requestId() == null) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "缺少消息编号。");
-        }
-        String key = input.requestId().toString();
-        chat.lockConversation(id);
-        chat.insert(id, account.id(), key, input.body().strip());
-        var message = chat.findMessage(id, account.id(), key);
-        MarketItemService.requireState(message.body().equals(input.body().strip()), "该消息编号已被使用。");
-        chat.touch(id, message.createdAt());
-        events.publishEvent(new ChatChanged(conversation.buyerId(), conversation.sellerId(), id));
-        return message;
+    public Result<ChatMapper.Message> send(@AuthenticationPrincipal MarketPrincipal account,
+                                           @PathVariable long id, @RequestBody SendInput input) {
+        return Result.ok(service.send(account.getId(), id, input.getRequestId(), input.getBody()));
     }
 
     @PostMapping("/{id}/read")
-    @ResponseStatus(HttpStatus.NO_CONTENT)
-    public void read(@AuthenticationPrincipal MarketPrincipal account, @PathVariable long id, @RequestBody ReadInput input) {
-        membership(account.id(), id);
-        chat.read(id, account.id(), input.messageId());
+    public Result<Void> read(@AuthenticationPrincipal MarketPrincipal account, @PathVariable long id,
+                             @RequestBody ReadInput input) {
+        service.read(account.getId(), id, input.getMessageId());
+        return Result.ok();
     }
 
-    private ChatMapper.Conversation membership(long user, long id) {
-        var member = chat.member(id, user);
-        if (member == null) {
-            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "会话不存在。");
-        }
-        return member;
+    /** 创建或打开会话的请求体。 */
+    @Data
+    public static class OpenInput {
+        private long itemId;
     }
 
-    public record OpenInput(long itemId) {}
-    public record SendInput(UUID requestId, String body) {}
-    public record ReadInput(long messageId) {}
-    public record ChatChanged(long buyerId, long sellerId, long conversationId) {}
+    /** 发送消息的请求体。 */
+    @Data
+    public static class SendInput {
+        private UUID requestId;
+        private String body;
+    }
+
+    /** 已读上报的请求体。 */
+    @Data
+    public static class ReadInput {
+        private long messageId;
+    }
 }

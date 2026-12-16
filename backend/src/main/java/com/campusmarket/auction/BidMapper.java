@@ -3,6 +3,7 @@ package com.campusmarket.auction;
 import java.math.BigDecimal;
 
 import org.apache.ibatis.annotations.*;
+import lombok.Data;
 
 @Mapper
 public interface BidMapper {
@@ -39,6 +40,16 @@ public interface BidMapper {
     @Update("UPDATE auctions SET highest_price=#{amount},version=version+1 WHERE id=#{auction}")
     void updatePrice(@Param("auction") long auction, @Param("amount") BigDecimal amount);
 
-    record OpenAuction(long id, BigDecimal startPrice, BigDecimal bidIncrement, BigDecimal highestPrice,
-                       boolean accepting) {}
+    /**
+     * 加锁读到的拍卖行，accepting 由 SQL 直接算出（ends_at > UTC_TIMESTAMP(3)），
+     * 避免"Java 里判断时还没结束、真正出价时已经结束"的窗口期。
+     */
+    @Data
+    static class OpenAuction {
+        private long id;
+        private BigDecimal startPrice;
+        private BigDecimal bidIncrement;
+        private BigDecimal highestPrice;
+        private boolean accepting;
+    }
 }

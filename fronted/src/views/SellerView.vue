@@ -1,13 +1,17 @@
 <script setup>
 import { onMounted, ref } from 'vue'
 import { post, request } from '../api/request'
-import { categories, conditions, price, statuses } from '../market'
+import { campuses, categories, conditions, price, statuses } from '../market'
+
+const PAGE_SIZE = 20
 
 const fields = () => ({
-  title: '', description: '', category: 'BOOKS', campus: '', conditionCode: 'GOOD',
+  title: '', description: '', category: 'BOOKS', campus: campuses[0], conditionCode: 'GOOD',
   saleType: 'FIXED_PRICE', price: '', startPrice: '', bidIncrement: '', durationMinutes: 10,
 })
 const items = ref([])
+const page = ref(1)
+const hasMore = ref(false)
 const form = ref(fields())
 const editing = ref(null)
 const image = ref(null)
@@ -18,8 +22,16 @@ const feedback = ref('')
 const editable = ['DRAFT', 'REJECTED', 'OFF_SHELF', 'UNSOLD', 'ON_SALE']
 const withdrawable = ['PENDING_REVIEW', 'ON_SALE', 'AUCTIONING']
 
-async function load() {
-  items.value = await request('/api/seller/items')
+async function load(reset = true) {
+  /*
+   * 分页（优化-25 顺带）：以前一次全量返回，卖家发 200 件商品就一次吐 200 条。
+   * 现在按页取，返回条数等于 PAGE_SIZE 就认为"可能还有"（不做 COUNT，省一次查询）。
+   */
+  const target = reset ? 1 : page.value + 1
+  const result = await request('/api/seller/items?page=' + target + '&pageSize=' + PAGE_SIZE)
+  items.value = reset ? result : [...items.value, ...result]
+  page.value = target
+  hasMore.value = result.length === PAGE_SIZE
 }
 
 function select(item) {
@@ -100,7 +112,11 @@ onMounted(() => run(load))
       </div>
       <div class="form-grid">
         <label>商品标题 <input v-model.trim="form.title" maxlength="100" required /></label>
-        <label>校区 <input v-model.trim="form.campus" maxlength="64" required /></label>
+        <label>校区
+          <select v-model="form.campus">
+            <option v-for="name in campuses" :key="name" :value="name">{{ name }}</option>
+          </select>
+        </label>
         <label>分类
           <select v-model="form.category">
             <option v-for="(label, code) in categories" :key="code" :value="code">{{ label }}</option>
@@ -154,5 +170,6 @@ onMounted(() => run(load))
         </div>
       </li>
     </ul>
+    <p v-if="hasMore"><button type="button" :disabled="busy" @click="run(() => load(false))">加载更多</button></p>
   </main>
 </template>

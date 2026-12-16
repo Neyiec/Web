@@ -11,6 +11,8 @@ const items = ref([])
 const form = ref({ ...defaultFilters })
 const page = ref(1)
 const hasNext = ref(false)
+const nextCursor = ref(null)
+const trail = ref([])
 const loading = ref(true)
 const failed = ref('')
 let requestId = 0
@@ -27,11 +29,18 @@ async function load() {
   failed.value = ''
   try {
     const filters = readFilters(route.query)
-    const result = await getCatalog({ ...filters, page: route.query.page ?? 1 })
+    /*
+     * 游标分页（优化-25）：翻页靠"上一页最后一条的位置"，不再用 page/offset。
+     * 好处是翻到第 500 页和第 1 页一样快，而且别人在你看列表时新发商品不会让你"跳条"。
+     * 代价是没法直接跳到第 N 页 —— 游标只能顺序走，这也是绝大多数动态列表的做法。
+     */
+    const cursor = typeof route.query.cursor === 'string' ? route.query.cursor : ''
+    const result = await getCatalog({ ...filters, ...(cursor ? { cursor } : {}) })
     if (active === requestId) {
       items.value = result.items
-      page.value = result.page
       hasNext.value = result.hasNext
+      nextCursor.value = result.nextCursor
+      page.value = trail.value.length + 1
     }
   } catch (failure) {
     if (active === requestId) failed.value = failure.message
@@ -41,6 +50,7 @@ async function load() {
 }
 
 function search() {
+  trail.value = []
   const query = Object.fromEntries(Object.entries(form.value).filter(([key, value]) => value !== defaultFilters[key]))
   if (router.resolve({ query }).fullPath === route.fullPath) return load()
   return router.push({ query })
@@ -52,7 +62,14 @@ function clearFilters() {
 }
 
 function changePage(next) {
-  router.push({ query: { ...route.query, page: next === 1 ? undefined : String(next) } })
+  if (next > page.value) {
+    if (!nextCursor.value) return
+    // 记住"从哪来的"，上一页才能退回去：游标本身不可逆。
+    trail.value.push(typeof route.query.cursor === 'string' ? route.query.cursor : '')
+    return router.push({ query: { ...route.query, cursor: nextCursor.value } })
+  }
+  const previous = trail.value.pop() ?? ''
+  return router.push({ query: { ...route.query, cursor: previous || undefined } })
 }
 
 watch(() => route.query, (query) => {

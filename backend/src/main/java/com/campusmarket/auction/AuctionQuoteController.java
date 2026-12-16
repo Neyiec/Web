@@ -1,56 +1,55 @@
 package com.campusmarket.auction;
 
 import java.math.BigDecimal;
-import java.time.Duration;
 import java.time.LocalDateTime;
-import java.time.ZoneOffset;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import org.springframework.dao.DataAccessException;
-import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
 
+import com.campusmarket.common.Result;
+import lombok.Data;
+import lombok.AllArgsConstructor;
+import lombok.NoArgsConstructor;
+
+/**
+ * 拍卖行情（只读展示）。
+ *
+ * 【优化-23 · 已落地】缓存读写全部走 {@link QuoteCache}：
+ * key 只有一处拼法、出价成功后会主动失效，出价的人不用再等 3 秒才看到自己的价格。
+ */
 @RestController
 public class AuctionQuoteController {
     private final BidMapper bids;
-    private final StringRedisTemplate redis;
-    private final ObjectMapper json;
+    private final QuoteCache quotes;
 
-    public AuctionQuoteController(BidMapper bids, StringRedisTemplate redis, ObjectMapper json) {
+    public AuctionQuoteController(BidMapper bids, QuoteCache quotes) {
         this.bids = bids;
-        this.redis = redis;
-        this.json = json;
+        this.quotes = quotes;
     }
 
     @GetMapping("/api/items/{id}/quote")
-    public Quote quote(@PathVariable long id) {
-        String key = "campus-market:auction-quote:" + id;
-        try {
-            String value = redis.opsForValue().get(key);
-            if (value != null) {
-                Quote cached = json.readValue(value, Quote.class);
-                if (cached.endsAt().isAfter(LocalDateTime.now(ZoneOffset.UTC))) {
-                    return cached;
-                }
-            }
-        } catch (DataAccessException | JsonProcessingException ignored) {
-            // The price display can fall back to the database.
+    public Result<Quote> quote(@PathVariable long id) {
+        Quote cached = quotes.find(id);
+        if (cached != null) {
+            return Result.ok(cached);
         }
-
         Quote current = bids.publicQuote(id);
         if (current == null) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "当前拍卖已结束。");
         }
-        try {
-            redis.opsForValue().set(key, json.writeValueAsString(current), Duration.ofSeconds(3));
-        } catch (DataAccessException | JsonProcessingException ignored) {
-            // The cached value is only used for display.
-        }
-        return current;
+        quotes.put(id, current);
+        return Result.ok(current);
     }
 
-    public record Quote(long auctionId, BigDecimal highestPrice, BigDecimal nextMinimum, LocalDateTime endsAt) {}
+    /** 拍卖行情，同时用于 Redis 缓存读写。 */
+    @Data
+    @AllArgsConstructor
+    @NoArgsConstructor
+    public static class Quote {
+        private long auctionId;
+        private BigDecimal highestPrice;
+        private BigDecimal nextMinimum;
+        private LocalDateTime endsAt;
+    }
 }

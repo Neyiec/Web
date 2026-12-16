@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { post, request } from '../api/request'
 import { account } from '../session'
 import { categories, conditions, localTime, price, statuses } from '../market'
+import { watch as trackItem, unwatch as untrackItem } from '../live'
 
 const route = useRoute()
 const router = useRouter()
@@ -14,6 +15,7 @@ const message = ref('')
 const error = ref('')
 const busy = ref(false)
 const biddingClosed = ref(false)
+const priceUpdated = ref(false)
 
 async function load() {
   const id = route.params.id
@@ -84,23 +86,68 @@ function bid() {
   })
 }
 
-watch(() => route.params.id, () => {
+/*
+ * 订阅"这件商品的价格变化"。切换商品时先退订旧的再订新的 ——
+ * 不退订的话，离开详情页后连接还会继续收这件商品的所有出价推送。
+ */
+let watchingId = null
+function follow(id) {
+  const next = Number(id)
+  if (!next || watchingId === next) return
+  if (watchingId) untrackItem(watchingId)
+  watchingId = next
+  trackItem(next)
+}
+
+watch(() => route.params.id, (id) => {
   item.value = null
   error.value = ''
   message.value = ''
+  follow(id)
   load()
 }, { immediate: true })
+
 let timer
+let flash
+
 function onMarketUpdate(event) {
-  if (event.detail.type === 'auction-settled' && event.detail.auctionId === item.value?.auctionId) load()
+  const detail = event.detail
+  if (detail.type === 'auction-settled' && detail.auctionId === item.value?.auctionId) load()
+  /*
+   * 有人出价：服务端在事务提交后推送，比轮询快。
+   * 只合并价格字段、不整页 load —— 整页刷新会把用户正在输入的出价金额清掉。
+   */
+  if (detail.type === 'auction-price' && detail.itemId === Number(item.value?.id)) {
+    quote.value = {
+      ...quote.value,
+      auctionId: detail.auctionId,
+      highestPrice: detail.highestPrice,
+      nextMinimum: detail.nextMinimum,
+    }
+    biddingClosed.value = false
+    priceUpdated.value = true
+    clearTimeout(flash)
+    flash = setTimeout(() => { priceUpdated.value = false }, 3000)
+  }
 }
+
 onMounted(() => {
-  timer = setInterval(refreshQuote, 4000)
+  /*
+   * 轮询降级为兜底：正常情况靠 WebSocket 推送，15 秒一次只为
+   * "WS 断了也不至于一直显示旧价格"。原来 4 秒是纯轮询时代的间隔。
+   */
+  timer = setInterval(refreshQuote, 15000)
   window.addEventListener('market-update', onMarketUpdate)
+  // 重连后补一次快照：断线期间可能错过了若干次出价。
+  window.addEventListener('market-reconnect', refreshQuote)
 })
+
 onUnmounted(() => {
   clearInterval(timer)
+  clearTimeout(flash)
+  if (watchingId) untrackItem(watchingId)
   window.removeEventListener('market-update', onMarketUpdate)
+  window.removeEventListener('market-reconnect', refreshQuote)
 })
 </script>
 
@@ -120,6 +167,8 @@ onUnmounted(() => {
         <template v-else-if="item.status === 'AUCTIONING'">
           <p class="strong-price">{{ quote?.highestPrice == null && item.highestPrice == null ? '起拍价' : '当前价' }} {{ price(quote?.highestPrice ?? item.highestPrice ?? item.startPrice) }}</p>
           <p>结束时间 {{ localTime(item.endsAt) }} · 每次至少加 {{ price(item.bidIncrement) }}</p>
+          <p v-if="quote?.nextMinimum">当前最低可出 {{ price(quote.nextMinimum) }}</p>
+          <p v-if="priceUpdated" class="notice" role="status">价格已更新。</p>
           <p v-if="biddingClosed" role="status">出价已截止，等待结算。</p>
         </template>
         <p v-if="message" role="status">{{ message }}</p>

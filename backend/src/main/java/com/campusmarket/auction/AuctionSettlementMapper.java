@@ -5,9 +5,13 @@ import java.util.List;
 
 import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Mapper;
+import org.apache.ibatis.annotations.Options;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
 import org.apache.ibatis.annotations.Update;
+import lombok.AllArgsConstructor;
+import lombok.Data;
+import lombok.NoArgsConstructor;
 
 @Mapper
 public interface AuctionSettlementMapper {
@@ -58,15 +62,12 @@ public interface AuctionSettlementMapper {
     void finishAuction(@Param("auctionId") long auctionId, @Param("status") String status,
                        @Param("highestPrice") BigDecimal highestPrice);
 
+    @Options(useGeneratedKeys = true, keyColumn = "id", keyProperty = "id")
     @Insert("""
             INSERT INTO reservations (item_id, buyer_id, auction_id, agreed_price)
             VALUES (#{itemId}, #{bidderId}, #{auctionId}, #{amount})
             """)
-    void createReservation(@Param("itemId") long itemId, @Param("auctionId") long auctionId,
-                           @Param("bidderId") long bidderId, @Param("amount") BigDecimal amount);
-
-    @Select("SELECT id FROM reservations WHERE auction_id = #{auctionId}")
-    long findReservationId(@Param("auctionId") long auctionId);
+    void createReservation(NewReservation reservation);
 
     @Select("""
             SELECT i.seller_id,r.buyer_id FROM auctions a
@@ -76,8 +77,33 @@ public interface AuctionSettlementMapper {
             """)
     Recipients recipients(long auctionId);
 
-    record WinningBid(long bidderId, BigDecimal amount) {
+    /** 中标出价。查询结果对象，走 setter 自动映射。 */
+    @Data
+    static class WinningBid {
+        private long bidderId;
+        private BigDecimal amount;
     }
 
-    record Recipients(long sellerId, Long buyerId) {}
+    /** 结算通知的接收方：卖家必有，买家在流拍时为 null。 */
+    @Data
+    static class Recipients {
+        private long sellerId;
+        private Long buyerId;
+    }
+
+    /**
+     * 待插入的预约。用对象而不是 4 个 @Param 的唯一原因：
+     * 自增主键要回填到 {@link #id}（{@code @Options(keyProperty = "id")}），
+     * 这样结算时就不用"插完再 SELECT 一次 id"。
+     */
+    @Data
+    @AllArgsConstructor
+    @NoArgsConstructor
+    static class NewReservation {
+        private Long id;
+        private long itemId;
+        private long auctionId;
+        private long bidderId;
+        private BigDecimal amount;
+    }
 }

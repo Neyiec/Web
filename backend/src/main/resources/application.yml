@@ -43,6 +43,17 @@ app:
     jwt-secret: "${APP_JWT_SECRET:}"
   images:
     directory: "${ITEM_IMAGE_DIR:uploads}"
+  item:
+    title-max: "${ITEM_TITLE_MAX:100}"
+    description-max: "${ITEM_DESCRIPTION_MAX:4000}"
+    campus-max: "${ITEM_CAMPUS_MAX:64}"
+    duration-minutes-max: "${ITEM_DURATION_MINUTES_MAX:10080}"
+    reason-max: "${ITEM_REASON_MAX:500}"
+    max-price: "${ITEM_MAX_PRICE:99999999.99}"
+  reservation:
+    expire-after: "${RESERVATION_EXPIRE_AFTER:48h}"
+    expire-interval: "${RESERVATION_EXPIRE_INTERVAL:5m}"
+    enabled: ${APP_RESERVATION_EXPIRY_ENABLED:true}
   kafka:
     enabled: ${APP_KAFKA_ENABLED:false}
     auction-settled-topic: "${KAFKA_AUCTION_SETTLED_TOPIC:auction.settled}"
